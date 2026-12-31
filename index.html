@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Điểm Danh Phòng Máy Tin Học - TH Kim Đồng</title>
+    <title>Điểm Danh Phòng Máy Tin Học</title>
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- SheetJS để xuất file Excel chuẩn .xlsx -->
@@ -172,7 +172,7 @@
                         <i class="fa-solid fa-user-shield text-xl"></i>
                     </div>
                     <div>
-                        <p class="text-xs font-semibold text-sky-200 uppercase">Trường Tiểu Học Kim Đồng • Phân Hiệu Lê Thị Riêng</p>
+                        <p class="text-xs font-semibold text-sky-200 uppercase">Hệ Thống Điểm Danh Thực Hành Phòng Máy Tin Học</p>
                         <h2 class="font-kid text-lg sm:text-xl font-extrabold">BẢNG ĐIỀU KHIỂN GIÁO VIÊN QUẢN TRỊ</h2>
                     </div>
                 </div>
@@ -247,7 +247,7 @@
                                 <i class="fa-solid fa-table-list text-emerald-600"></i>
                                 <span>Danh Sách Học Sinh Đã Điểm Danh (Tự động cập nhật)</span>
                             </h3>
-                            <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Đồng bộ tự động mỗi 3 giây từ tất cả máy học sinh trong phòng Tin</p>
+                            <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Khi xuất Excel, mỗi lớp sẽ tự động nằm trên 1 Sheet riêng biệt</p>
                         </div>
 
                         <div class="flex flex-wrap items-center gap-2.5">
@@ -272,7 +272,7 @@
                         <div class="flex items-center gap-2">
                             <label for="filter-date" class="text-sm font-semibold text-slate-600"><i class="fa-regular fa-calendar mr-1 text-blue-600"></i>Ngày:</label>
                             <input type="date" id="filter-date" onchange="renderAttendanceTable()" class="border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold text-slate-700 focus:border-blue-500 outline-none">
-                            <button onclick="showAllDates()" title="Hiển thị toàn bộ các ngày (tránh trường hợp máy học sinh sai ngày giờ)" class="text-xs font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2.5 py-2 rounded-xl transition-colors cursor-pointer">
+                            <button onclick="showAllDates()" title="Hiển thị toàn bộ các ngày" class="text-xs font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2.5 py-2 rounded-xl transition-colors cursor-pointer">
                                 Tất cả ngày
                             </button>
                         </div>
@@ -584,12 +584,13 @@
         let isAdminAuthenticated = false;
         let autoCloseTimer = null;
         let pollingIntervalId = null;
+        let currentTrackedDateISO = null;
 
         const syncChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('th_kimdong_realtime_sync') : null;
         let db = null;
 
         // ==========================================
-        // 2. KHỞI TẠO ĐỒNG BỘ THỜI GIAN THỰC (XUYÊN TƯỜNG LỬA PHÒNG MÁY)
+        // 2. KHỞI TẠO ĐỒNG BỘ THỜI GIAN THỰC
         // ==========================================
         function initRealtimeSync() {
             const statusText = document.getElementById('sync-status-text');
@@ -597,7 +598,6 @@
 
             try {
                 const app = initializeApp(firebaseConfig);
-                // Bật experimentalAutoDetectLongPolling để vượt tường lửa/proxy phòng máy Tin học
                 db = initializeFirestore(app, {
                     experimentalAutoDetectLongPolling: true,
                     useFetchStreams: false
@@ -647,10 +647,29 @@
                     }
                 }, 3000);
 
+                // Tự động kiểm tra bước sang ngày mới (00:00) để reset toàn bộ lựa chọn học sinh về ban đầu
+                setInterval(checkNewDayReset, 15000);
+
             } catch (error) {
                 console.error('Lỗi khởi tạo Firebase:', error);
                 statusText.textContent = 'Lỗi kết nối Firebase';
                 syncDot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500';
+                onDataUpdated();
+            }
+        }
+
+        function checkNewDayReset() {
+            const todayNow = getTodayISO();
+            if (currentTrackedDateISO && currentTrackedDateISO !== todayNow) {
+                currentTrackedDateISO = todayNow;
+                // Xóa trắng các lựa chọn đang chọn dở trên màn hình học sinh và làm mới danh sách theo ngày mới
+                document.getElementById('select-class').value = '';
+                document.getElementById('select-student').innerHTML = '<option value="">-- Chọn lớp trước nhé --</option>';
+                document.getElementById('select-student').disabled = true;
+                document.getElementById('select-computer').value = '';
+                if (document.getElementById('filter-date').value) {
+                    document.getElementById('filter-date').value = todayNow;
+                }
                 onDataUpdated();
             }
         }
@@ -667,9 +686,7 @@
                 list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
                 attendanceRecords = list;
                 onDataUpdated();
-            } catch (e) {
-                // Bỏ qua lỗi mạng thoáng qua
-            }
+            } catch (e) {}
         }
 
         window.manualRefreshFromServer = async function () {
@@ -985,7 +1002,6 @@
             }
 
             handleClassChange(true);
-            refreshComputerDropdown();
         }
 
         window.handleClassChange = function (preserveStudent = false) {
@@ -996,12 +1012,14 @@
             if (!classVal || !appConfig.classes[classVal]) {
                 studentSelect.innerHTML = '<option value="">-- Chọn lớp trước nhé --</option>';
                 studentSelect.disabled = true;
+                refreshComputerDropdown();
                 return;
             }
 
             const students = appConfig.classes[classVal] || [];
             studentSelect.disabled = false;
 
+            // Chỉ xét lượt điểm danh của ngày hôm nay; qua ngày mới tự động reset
             const todayISO = getTodayISO();
             const attendedMap = {};
             attendanceRecords.forEach(rec => {
@@ -1021,25 +1039,32 @@
             if (preserveStudent && prevStudent && students.includes(prevStudent)) {
                 studentSelect.value = prevStudent;
             }
+
+            // Cập nhật lại danh sách máy tính theo đúng lớp học sinh đang chọn
+            refreshComputerDropdown();
         };
 
         function refreshComputerDropdown() {
             const pcSelect = document.getElementById('select-computer');
+            const selectedClass = document.getElementById('select-class').value;
             const prevPC = pcSelect.value;
             const todayISO = getTodayISO();
 
-            const occupiedPCs = {};
-            attendanceRecords.forEach(rec => {
-                if (rec.dateISO === todayISO) {
-                    occupiedPCs[rec.computerName] = `${rec.studentName} - ${rec.className}`;
-                }
-            });
+            // Chỉ hiển thị tên học sinh đã chọn máy nếu TRÙNG LỚP trong ngày hôm nay; lớp khác không hiển thị
+            const occupiedPCsSameClass = {};
+            if (selectedClass) {
+                attendanceRecords.forEach(rec => {
+                    if (rec.dateISO === todayISO && rec.className === selectedClass) {
+                        occupiedPCsSameClass[rec.computerName] = rec.studentName;
+                    }
+                });
+            }
 
             pcSelect.innerHTML = '<option value="">-- Bấm chọn Máy tính --</option>';
             appConfig.computers.forEach(pc => {
                 const opt = document.createElement('option');
                 opt.value = pc;
-                opt.textContent = occupiedPCs[pc] ? `${pc} (Đã chọn: ${occupiedPCs[pc]})` : pc;
+                opt.textContent = occupiedPCsSameClass[pc] ? `${pc} (${occupiedPCsSameClass[pc]})` : pc;
                 pcSelect.appendChild(opt);
             });
 
@@ -1087,8 +1112,12 @@
                 r => r.dateISO === todayISO && r.className === className && r.studentName === studentName
             );
 
-            const existingPCUser = attendanceRecords.find(
-                r => r.dateISO === todayISO && r.computerName === computerName && !(r.className === className && r.studentName === studentName)
+            // Chỉ cảnh báo trùng máy khi có bạn CÙNG LỚP đã chọn máy đó trong ngày hôm nay
+            const existingPCUserSameClass = attendanceRecords.find(
+                r => r.dateISO === todayISO &&
+                     r.className === className &&
+                     r.computerName === computerName &&
+                     r.studentName !== studentName
             );
 
             const executeSave = async (recordIdToReuse = null) => {
@@ -1110,7 +1139,6 @@
                         computerName
                     };
 
-                    // Chờ máy chủ Firebase xác nhận lưu thành công mới báo cho học sinh
                     await saveAttendanceRecordToCloud(record);
 
                     const idx = attendanceRecords.findIndex(r => r.id === recordId);
@@ -1160,11 +1188,11 @@
                 return;
             }
 
-            if (existingPCUser) {
+            if (existingPCUserSameClass) {
                 showModal({
                     type: 'warning',
-                    title: 'Máy tính này đã có bạn ngồi!',
-                    message: `<strong>${escapeHTML(computerName)}</strong> đã được bạn <strong>${escapeHTML(existingPCUser.studentName)}</strong> (Lớp ${escapeHTML(existingPCUser.className)}) chọn trước đó.<br>Nếu em đang ngồi máy này, bấm <strong>Vẫn điểm danh</strong> để xác nhận.`,
+                    title: 'Máy tính này đã có bạn cùng lớp chọn!',
+                    message: `<strong>${escapeHTML(computerName)}</strong> đã được bạn <strong>${escapeHTML(existingPCUserSameClass.studentName)}</strong> (Lớp ${escapeHTML(existingPCUserSameClass.className)}) chọn trước đó.<br>Nếu em đang ngồi máy này, bấm <strong>Vẫn điểm danh</strong> để xác nhận.`,
                     confirmText: 'Vẫn điểm danh',
                     cancelText: 'Chọn máy khác',
                     onConfirm: () => executeSave(null)
@@ -1176,7 +1204,7 @@
         };
 
         // ==========================================
-        // 6. BẢNG ĐIỂM DANH & XUẤT EXCEL
+        // 6. BẢNG ĐIỂM DANH & XUẤT EXCEL (MỖI LỚP 1 SHEET)
         // ==========================================
         function getFilteredRecords() {
             const filterDate = document.getElementById('filter-date').value;
@@ -1281,6 +1309,21 @@
             });
         };
 
+        function sanitizeSheetName(rawName, existingNames) {
+            // Loại bỏ các ký tự cấm trong tên sheet Excel: \ / ? * [ ] :
+            let clean = String(rawName || 'Lop').replace(/[\\/?*\[\]:]/g, '_').trim();
+            if (!clean) clean = 'Lop';
+            let base = `Lop_${clean}`.substring(0, 28);
+            let candidate = base;
+            let counter = 2;
+            while (existingNames.has(candidate.toLowerCase())) {
+                candidate = `${base}_${counter}`.substring(0, 31);
+                counter++;
+            }
+            existingNames.add(candidate.toLowerCase());
+            return candidate;
+        }
+
         window.exportToExcel = function () {
             const filtered = getFilteredRecords();
             if (filtered.length === 0) {
@@ -1295,48 +1338,63 @@
             const filterDate = document.getElementById('filter-date').value;
             const filterClass = document.getElementById('filter-class').value;
             const dateVN = filterDate ? formatDateVN(filterDate) : 'Tất cả các ngày';
-            const classLabel = filterClass === 'ALL' ? 'Tất cả các lớp' : `Lớp ${filterClass}`;
 
+            // Sắp xếp theo thời gian điểm danh từ sớm đến muộn
             const orderedRecords = [...filtered].reverse();
 
-            const wsData = [
-                ['TRƯỜNG TIỂU HỌC KIM ĐỒNG - PHÂN HIỆU LÊ THỊ RIÊNG'],
-                ['DANH SÁCH HỌC SINH ĐIỂM DANH THỰC HÀNH PHÒNG MÁY TIN HỌC'],
-                [`Ngày điểm danh: ${dateVN}   |   Phạm vi: ${classLabel}   |   Tổng số: ${orderedRecords.length} học sinh`],
-                [],
-                ['STT', 'Lớp', 'Họ và Tên Học Sinh', 'Tên Máy Tính', 'Ngày Điểm Danh', 'Giờ Điểm Danh']
-            ];
-
-            orderedRecords.forEach((rec, idx) => {
-                wsData.push([
-                    idx + 1,
-                    rec.className,
-                    rec.studentName,
-                    rec.computerName,
-                    rec.dateDisplay,
-                    rec.timeDisplay
-                ]);
+            // Nhóm danh sách điểm danh theo từng lớp (mỗi lớp 1 sheet)
+            const recordsByClass = {};
+            orderedRecords.forEach(rec => {
+                const cls = rec.className || 'Chua_Phan_Lop';
+                if (!recordsByClass[cls]) {
+                    recordsByClass[cls] = [];
+                }
+                recordsByClass[cls].push(rec);
             });
 
+            const sortedClasses = Object.keys(recordsByClass).sort((a, b) => a.localeCompare(b, 'vi'));
             const wb = XLSX.utils.book_new();
-            const ws = XLSX.utils.aoa_to_sheet(wsData);
+            const usedSheetNames = new Set();
 
-            ws['!merges'] = [
-                { s: { r: 0, c: 0 }, e: { r: 0, c: 5 } },
-                { s: { r: 1, c: 0 }, e: { r: 1, c: 5 } },
-                { s: { r: 2, c: 0 }, e: { r: 2, c: 5 } }
-            ];
+            sortedClasses.forEach(clsName => {
+                const classRecords = recordsByClass[clsName];
+                const wsData = [
+                    ['DANH SÁCH HỌC SINH ĐIỂM DANH THỰC HÀNH PHÒNG MÁY TIN HỌC'],
+                    [`Ngày điểm danh: ${dateVN}   |   Lớp: ${clsName}   |   Tổng số: ${classRecords.length} học sinh`],
+                    [],
+                    ['STT', 'Lớp', 'Họ và Tên Học Sinh', 'Tên Máy Tính', 'Ngày Điểm Danh', 'Giờ Điểm Danh']
+                ];
 
-            ws['!cols'] = [
-                { wch: 7 },
-                { wch: 12 },
-                { wch: 28 },
-                { wch: 18 },
-                { wch: 16 },
-                { wch: 16 }
-            ];
+                classRecords.forEach((rec, idx) => {
+                    wsData.push([
+                        idx + 1,
+                        rec.className,
+                        rec.studentName,
+                        rec.computerName,
+                        rec.dateDisplay,
+                        rec.timeDisplay
+                    ]);
+                });
 
-            XLSX.utils.book_append_sheet(wb, ws, 'Diem_Danh_Tin_Hoc');
+                const ws = XLSX.utils.aoa_to_sheet(wsData);
+
+                ws['!merges'] = [
+                    { s: { r: 0, c: 0 }, e: { r: 0, c: 5 } },
+                    { s: { r: 1, c: 0 }, e: { r: 1, c: 5 } }
+                ];
+
+                ws['!cols'] = [
+                    { wch: 7 },
+                    { wch: 12 },
+                    { wch: 28 },
+                    { wch: 18 },
+                    { wch: 16 },
+                    { wch: 16 }
+                ];
+
+                const sheetName = sanitizeSheetName(clsName, usedSheetNames);
+                XLSX.utils.book_append_sheet(wb, ws, sheetName);
+            });
 
             const safeClass = filterClass === 'ALL' ? 'TatCaLop' : `Lop_${filterClass.replace(/[^a-zA-Z0-9]/g, '_')}`;
             const datePart = filterDate || getTodayISO();
@@ -1346,7 +1404,7 @@
             showModal({
                 type: 'success',
                 title: 'Xuất File Excel Thành Công!',
-                message: `Đã tải xuống tệp <strong>${fileName}</strong> gồm <strong>${orderedRecords.length}</strong> học sinh.`
+                message: `Đã tải xuống tệp <strong>${fileName}</strong> gồm <strong>${sortedClasses.length} sheet</strong> tương ứng <strong>${sortedClasses.length} lớp</strong> (${orderedRecords.length} học sinh).`
             });
         };
 
@@ -1665,7 +1723,7 @@
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `CauHinh_PhongMay_TH_KimDong_${getTodayISO()}.json`;
+            a.download = `CauHinh_PhongMay_TinHoc_${getTodayISO()}.json`;
             a.click();
             URL.revokeObjectURL(url);
         };
@@ -1708,7 +1766,8 @@
 
         // Khởi chạy
         window.addEventListener('DOMContentLoaded', () => {
-            document.getElementById('filter-date').value = getTodayISO();
+            currentTrackedDateISO = getTodayISO();
+            document.getElementById('filter-date').value = currentTrackedDateISO;
             initRealtimeSync();
         });
     </script>
