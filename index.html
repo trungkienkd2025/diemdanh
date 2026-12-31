@@ -6,8 +6,9 @@
     <title>Điểm Danh Phòng Máy Tin Học</title>
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
-    <!-- SheetJS để xuất file Excel chuẩn .xlsx -->
-    <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+    <!-- ExcelJS & FileSaver để xuất file Excel chuẩn .xlsx có định dạng tô màu ô/chữ -->
+    <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/file-saver@2.0.5/dist/FileSaver.min.js"></script>
     <!-- Google Fonts: Inter & Nunito -->
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet">
     <!-- Font Awesome Icons -->
@@ -247,7 +248,7 @@
                                 <i class="fa-solid fa-table-list text-emerald-600"></i>
                                 <span>Danh Sách Học Sinh Đã Điểm Danh (Tự động cập nhật)</span>
                             </h3>
-                            <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Khi xuất Excel, mỗi lớp sẽ tự động nằm trên 1 Sheet riêng biệt</p>
+                            <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Khi xuất Excel, mỗi lớp nằm trên 1 Sheet riêng và tự động <strong>tô đỏ</strong> các học sinh chưa điểm danh</p>
                         </div>
 
                         <div class="flex flex-wrap items-center gap-2.5">
@@ -662,7 +663,6 @@
             const todayNow = getTodayISO();
             if (currentTrackedDateISO && currentTrackedDateISO !== todayNow) {
                 currentTrackedDateISO = todayNow;
-                // Xóa trắng các lựa chọn đang chọn dở trên màn hình học sinh và làm mới danh sách theo ngày mới
                 document.getElementById('select-class').value = '';
                 document.getElementById('select-student').innerHTML = '<option value="">-- Chọn lớp trước nhé --</option>';
                 document.getElementById('select-student').disabled = true;
@@ -1019,7 +1019,6 @@
             const students = appConfig.classes[classVal] || [];
             studentSelect.disabled = false;
 
-            // Chỉ xét lượt điểm danh của ngày hôm nay; qua ngày mới tự động reset
             const todayISO = getTodayISO();
             const attendedMap = {};
             attendanceRecords.forEach(rec => {
@@ -1040,7 +1039,6 @@
                 studentSelect.value = prevStudent;
             }
 
-            // Cập nhật lại danh sách máy tính theo đúng lớp học sinh đang chọn
             refreshComputerDropdown();
         };
 
@@ -1050,7 +1048,6 @@
             const prevPC = pcSelect.value;
             const todayISO = getTodayISO();
 
-            // Chỉ hiển thị tên học sinh đã chọn máy nếu TRÙNG LỚP trong ngày hôm nay; lớp khác không hiển thị
             const occupiedPCsSameClass = {};
             if (selectedClass) {
                 attendanceRecords.forEach(rec => {
@@ -1112,7 +1109,6 @@
                 r => r.dateISO === todayISO && r.className === className && r.studentName === studentName
             );
 
-            // Chỉ cảnh báo trùng máy khi có bạn CÙNG LỚP đã chọn máy đó trong ngày hôm nay
             const existingPCUserSameClass = attendanceRecords.find(
                 r => r.dateISO === todayISO &&
                      r.className === className &&
@@ -1204,7 +1200,7 @@
         };
 
         // ==========================================
-        // 6. BẢNG ĐIỂM DANH & XUẤT EXCEL (MỖI LỚP 1 SHEET)
+        // 6. BẢNG ĐIỂM DANH & XUẤT EXCEL (MỖI LỚP 1 SHEET + TÔ ĐỎ HS CHƯA ĐIỂM DANH)
         // ==========================================
         function getFilteredRecords() {
             const filterDate = document.getElementById('filter-date').value;
@@ -1310,7 +1306,6 @@
         };
 
         function sanitizeSheetName(rawName, existingNames) {
-            // Loại bỏ các ký tự cấm trong tên sheet Excel: \ / ? * [ ] :
             let clean = String(rawName || 'Lop').replace(/[\\/?*\[\]:]/g, '_').trim();
             if (!clean) clean = 'Lop';
             let base = `Lop_${clean}`.substring(0, 28);
@@ -1324,25 +1319,20 @@
             return candidate;
         }
 
-        window.exportToExcel = function () {
-            const filtered = getFilteredRecords();
-            if (filtered.length === 0) {
-                showModal({
-                    type: 'warning',
-                    title: 'Chưa có dữ liệu',
-                    message: 'Bảng danh sách hiện đang trống, chưa có dữ liệu để xuất Excel.'
-                });
-                return;
-            }
+        function normalizeName(name) {
+            return String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+        }
 
+        window.exportToExcel = async function () {
+            const filtered = getFilteredRecords();
             const filterDate = document.getElementById('filter-date').value;
             const filterClass = document.getElementById('filter-class').value;
             const dateVN = filterDate ? formatDateVN(filterDate) : 'Tất cả các ngày';
 
-            // Sắp xếp theo thời gian điểm danh từ sớm đến muộn
+            // Xác định danh sách lớp cần xuất:
+            // - Nếu chọn 1 lớp cụ thể -> xuất lớp đó
+            // - Nếu chọn "Tất cả các lớp" -> xuất tất cả các lớp có học sinh điểm danh (nếu chưa có ai điểm danh nhưng có lớp trong cấu hình, kiểm tra dữ liệu)
             const orderedRecords = [...filtered].reverse();
-
-            // Nhóm danh sách điểm danh theo từng lớp (mỗi lớp 1 sheet)
             const recordsByClass = {};
             orderedRecords.forEach(rec => {
                 const cls = rec.className || 'Chua_Phan_Lop';
@@ -1352,59 +1342,217 @@
                 recordsByClass[cls].push(rec);
             });
 
-            const sortedClasses = Object.keys(recordsByClass).sort((a, b) => a.localeCompare(b, 'vi'));
-            const wb = XLSX.utils.book_new();
+            let targetClasses = [];
+            if (filterClass !== 'ALL') {
+                targetClasses = [filterClass];
+            } else {
+                targetClasses = Object.keys(recordsByClass).sort((a, b) => a.localeCompare(b, 'vi'));
+            }
+
+            if (targetClasses.length === 0) {
+                showModal({
+                    type: 'warning',
+                    title: 'Chưa có dữ liệu',
+                    message: 'Chưa có học sinh nào điểm danh trong ngày/lớp đang chọn để xuất Excel.'
+                });
+                return;
+            }
+
+            const workbook = new ExcelJS.Workbook();
+            workbook.creator = 'Hệ Thống Điểm Danh Tin Học';
+            workbook.created = new Date();
             const usedSheetNames = new Set();
 
-            sortedClasses.forEach(clsName => {
-                const classRecords = recordsByClass[clsName];
-                const wsData = [
-                    ['DANH SÁCH HỌC SINH ĐIỂM DANH THỰC HÀNH PHÒNG MÁY TIN HỌC'],
-                    [`Ngày điểm danh: ${dateVN}   |   Lớp: ${clsName}   |   Tổng số: ${classRecords.length} học sinh`],
-                    [],
-                    ['STT', 'Lớp', 'Họ và Tên Học Sinh', 'Tên Máy Tính', 'Ngày Điểm Danh', 'Giờ Điểm Danh']
-                ];
+            let totalPresentAll = 0;
+            let totalAbsentAll = 0;
 
-                classRecords.forEach((rec, idx) => {
-                    wsData.push([
-                        idx + 1,
-                        rec.className,
-                        rec.studentName,
-                        rec.computerName,
-                        rec.dateDisplay,
-                        rec.timeDisplay
-                    ]);
+            targetClasses.forEach(clsName => {
+                const classRecords = recordsByClass[clsName] || [];
+                const rosterStudents = Array.isArray(appConfig.classes[clsName]) ? appConfig.classes[clsName] : [];
+
+                // Map tên học sinh đã điểm danh -> bản ghi điểm danh
+                const attendedByNormName = new Map();
+                classRecords.forEach(rec => {
+                    const key = normalizeName(rec.studentName);
+                    if (!attendedByNormName.has(key)) {
+                        attendedByNormName.set(key, rec);
+                    }
                 });
 
-                const ws = XLSX.utils.aoa_to_sheet(wsData);
+                // Xây dựng danh sách đầy đủ của lớp:
+                // 1. Giữ đúng thứ tự danh sách lớp quản trị đã nhập (đánh dấu Đã điểm danh hoặc Chưa điểm danh)
+                // 2. Bổ sung thêm nếu có học sinh điểm danh nhưng tên không nằm sẵn trong danh sách lớp
+                const combinedRows = [];
+                const matchedNormNames = new Set();
 
-                ws['!merges'] = [
-                    { s: { r: 0, c: 0 }, e: { r: 0, c: 5 } },
-                    { s: { r: 1, c: 0 }, e: { r: 1, c: 5 } }
-                ];
+                rosterStudents.forEach(stName => {
+                    const key = normalizeName(stName);
+                    const rec = attendedByNormName.get(key);
+                    if (rec) {
+                        matchedNormNames.add(key);
+                        combinedRows.push({
+                            attended: true,
+                            className: clsName,
+                            studentName: stName,
+                            computerName: rec.computerName,
+                            dateDisplay: rec.dateDisplay,
+                            timeDisplay: rec.timeDisplay,
+                            statusText: 'Đã điểm danh'
+                        });
+                    } else {
+                        combinedRows.push({
+                            attended: false,
+                            className: clsName,
+                            studentName: stName,
+                            computerName: '',
+                            dateDisplay: filterDate ? dateVN : '',
+                            timeDisplay: '',
+                            statusText: 'Chưa điểm danh'
+                        });
+                    }
+                });
 
-                ws['!cols'] = [
-                    { wch: 7 },
-                    { wch: 12 },
-                    { wch: 28 },
-                    { wch: 18 },
-                    { wch: 16 },
-                    { wch: 16 }
-                ];
+                // Các bản ghi điểm danh ngoài danh sách mẫu (nếu có)
+                classRecords.forEach(rec => {
+                    const key = normalizeName(rec.studentName);
+                    if (!matchedNormNames.has(key)) {
+                        combinedRows.push({
+                            attended: true,
+                            className: clsName,
+                            studentName: rec.studentName,
+                            computerName: rec.computerName,
+                            dateDisplay: rec.dateDisplay,
+                            timeDisplay: rec.timeDisplay,
+                            statusText: 'Đã điểm danh'
+                        });
+                    }
+                });
+
+                const presentCount = combinedRows.filter(r => r.attended).length;
+                const absentCount = combinedRows.filter(r => !r.attended).length;
+                totalPresentAll += presentCount;
+                totalAbsentAll += absentCount;
 
                 const sheetName = sanitizeSheetName(clsName, usedSheetNames);
-                XLSX.utils.book_append_sheet(wb, ws, sheetName);
+                const ws = workbook.addWorksheet(sheetName);
+
+                // Dòng 1: Tiêu đề chính
+                ws.mergeCells('A1:G1');
+                const titleCell = ws.getCell('A1');
+                titleCell.value = 'DANH SÁCH HỌC SINH ĐIỂM DANH THỰC HÀNH PHÒNG MÁY TIN HỌC';
+                titleCell.font = { name: 'Arial', size: 14, bold: true, color: { argb: 'FF1E3A8A' } };
+                titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
+                ws.getRow(1).height = 28;
+
+                // Dòng 2: Thông tin tóm tắt lớp
+                ws.mergeCells('A2:G2');
+                const subCell = ws.getCell('A2');
+                subCell.value = `Ngày điểm danh: ${dateVN}   |   Lớp: ${clsName}   |   Sĩ số: ${combinedRows.length}   |   Đã điểm danh: ${presentCount}   |   Chưa điểm danh: ${absentCount}`;
+                subCell.font = { name: 'Arial', size: 11, bold: true, color: { argb: 'FF334155' } };
+                subCell.alignment = { vertical: 'middle', horizontal: 'center' };
+                ws.getRow(2).height = 22;
+
+                // Dòng 3: Trống
+                ws.getRow(3).height = 10;
+
+                // Dòng 4: Tiêu đề cột
+                const headers = ['STT', 'Lớp', 'Họ và Tên Học Sinh', 'Tên Máy Tính', 'Ngày Điểm Danh', 'Giờ Điểm Danh', 'Trạng Thái'];
+                const headerRow = ws.getRow(4);
+                headerRow.values = headers;
+                headerRow.height = 24;
+                headerRow.eachCell((cell) => {
+                    cell.font = { name: 'Arial', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+                    cell.fill = {
+                        type: 'pattern',
+                        pattern: 'solid',
+                        fgColor: { argb: 'FF1D4ED8' }
+                    };
+                    cell.alignment = { vertical: 'middle', horizontal: 'center' };
+                    cell.border = {
+                        top: { style: 'thin', color: { argb: 'FF94A3B8' } },
+                        left: { style: 'thin', color: { argb: 'FF94A3B8' } },
+                        bottom: { style: 'thin', color: { argb: 'FF94A3B8' } },
+                        right: { style: 'thin', color: { argb: 'FF94A3B8' } }
+                    };
+                });
+
+                // Dòng 5+: Dữ liệu từng học sinh trong lớp
+                combinedRows.forEach((item, idx) => {
+                    const rowIndex = 5 + idx;
+                    const row = ws.getRow(rowIndex);
+                    row.values = [
+                        idx + 1,
+                        item.className,
+                        item.studentName,
+                        item.computerName,
+                        item.dateDisplay,
+                        item.timeDisplay,
+                        item.statusText
+                    ];
+                    row.height = 21;
+
+                    row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+                        cell.border = {
+                            top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+                            left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+                            bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+                            right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
+                        };
+
+                        if (colNumber === 1 || colNumber === 2 || colNumber === 4 || colNumber === 5 || colNumber === 6 || colNumber === 7) {
+                            cell.alignment = { vertical: 'middle', horizontal: 'center' };
+                        } else {
+                            cell.alignment = { vertical: 'middle', horizontal: 'left' };
+                        }
+
+                        if (!item.attended) {
+                            // Tô nền đỏ nhạt + chữ đỏ đậm cho học sinh CHƯA điểm danh
+                            cell.fill = {
+                                type: 'pattern',
+                                pattern: 'solid',
+                                fgColor: { argb: 'FFFEE2E2' }
+                            };
+                            cell.font = {
+                                name: 'Arial',
+                                size: 11,
+                                bold: true,
+                                color: { argb: 'FFDC2626' }
+                            };
+                        } else {
+                            cell.font = {
+                                name: 'Arial',
+                                size: 11,
+                                bold: colNumber === 7,
+                                color: { argb: colNumber === 7 ? 'FF15803D' : 'FF0F172A' }
+                            };
+                        }
+                    });
+                });
+
+                // Độ rộng các cột
+                ws.columns = [
+                    { width: 7 },
+                    { width: 12 },
+                    { width: 30 },
+                    { width: 18 },
+                    { width: 16 },
+                    { width: 16 },
+                    { width: 20 }
+                ];
             });
 
             const safeClass = filterClass === 'ALL' ? 'TatCaLop' : `Lop_${filterClass.replace(/[^a-zA-Z0-9]/g, '_')}`;
             const datePart = filterDate || getTodayISO();
             const fileName = `DiemDanh_TinHoc_${safeClass}_${datePart}.xlsx`;
-            XLSX.writeFile(wb, fileName);
+
+            const buffer = await workbook.xlsx.writeBuffer();
+            const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+            saveAs(blob, fileName);
 
             showModal({
                 type: 'success',
                 title: 'Xuất File Excel Thành Công!',
-                message: `Đã tải xuống tệp <strong>${fileName}</strong> gồm <strong>${sortedClasses.length} sheet</strong> tương ứng <strong>${sortedClasses.length} lớp</strong> (${orderedRecords.length} học sinh).`
+                message: `Đã tải xuống tệp <strong>${fileName}</strong> gồm <strong>${targetClasses.length} sheet</strong>.<br>Đã điểm danh: <strong class="text-emerald-700">${totalPresentAll} em</strong> • Chưa điểm danh (tô đỏ): <strong class="text-rose-600">${totalAbsentAll} em</strong>.`
             });
         };
 
